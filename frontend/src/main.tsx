@@ -1,6 +1,6 @@
 import React, { lazy, ReactNode, Suspense } from 'react';
 import ReactDOM from 'react-dom/client';
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { BrowserRouter, Navigate, Outlet, Route, Routes } from 'react-router-dom';
 import './index.css';
 import { AuthProvider, useAuth } from './lib/auth';
 import { ToastProvider } from './lib/toast';
@@ -18,6 +18,7 @@ const EmployeesPage = lazy(() => import('./pages/EmployeesPage'));
 const ReportsPage = lazy(() => import('./pages/ReportsPage'));
 const UsersPage = lazy(() => import('./pages/UsersPage'));
 const SettingsPage = lazy(() => import('./pages/SettingsPage'));
+const HandoverDocumentPage = lazy(() => import('./pages/HandoverDocumentPage'));
 const ChangePasswordPage = lazy(() => import('./pages/ChangePasswordPage'));
 
 function Need({ perm, children }: { perm: string | string[]; children: ReactNode }) {
@@ -32,11 +33,11 @@ function Need({ perm, children }: { perm: string | string[]; children: ReactNode
   );
 }
 
-function Protected() {
+function Protected({ bare = false }: { bare?: boolean }) {
   const { user, loading } = useAuth();
   if (loading) return <div className="flex min-h-screen items-center justify-center text-slate-500">กำลังโหลด...</div>;
   if (!user) return <Navigate to="/login" replace />;
-  return <Layout />;
+  return bare ? <Outlet /> : <Layout />;
 }
 
 const Fallback = () => <div className="py-12 text-center text-sm text-slate-500">กำลังโหลดหน้า...</div>;
@@ -62,6 +63,9 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
                 <Route path="/users" element={<Need perm="user.manage"><UsersPage /></Need>} />
                 <Route path="/settings" element={<Need perm="setting.manage"><SettingsPage /></Need>} />
                 <Route path="/change-password" element={<ChangePasswordPage />} />
+              </Route>
+              <Route element={<Protected bare />}>
+                <Route path="/handover-documents/:id" element={<Need perm={['asset.manage', 'borrow.handover']}><HandoverDocumentPage /></Need>} />
               </Route>
               <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>

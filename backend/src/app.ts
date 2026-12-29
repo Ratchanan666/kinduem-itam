@@ -10,6 +10,7 @@ import { employeeRouter, departmentRouter } from './routes/employee.routes';
 import assetRoutes from './routes/asset.routes';
 import consumableRoutes from './routes/consumable.routes';
 import borrowRoutes from './routes/borrow.routes';
+import handoverRoutes from './routes/handover.routes';
 import requisitionRoutes from './routes/requisition.routes';
 import repairRoutes from './routes/repair.routes';
 import { dashboardRouter, reportRouter, settingRouter } from './routes/analytics.routes';
@@ -40,6 +41,7 @@ export function createApp() {
   app.use('/api/assets', assetRoutes);
   app.use('/api/consumables', consumableRoutes);
   app.use('/api/borrows', borrowRoutes);
+  app.use('/api/handover-documents', handoverRoutes);
   app.use('/api/requisitions', requisitionRoutes);
   app.use('/api/repairs', repairRoutes);
   app.use('/api/dashboard', dashboardRouter);

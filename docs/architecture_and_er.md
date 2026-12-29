@@ -62,6 +62,9 @@ erDiagram
   employees ||--o{ borrow_requests : submits
   borrow_requests ||--|{ borrow_items : includes
   assets ||--o{ borrow_items : borrowed_as
+  asset_assignments |o--o| handover_documents : documented_by
+  borrow_requests |o--o| handover_documents : documented_by
+  users |o--o{ handover_documents : issues
 
   employees ||--o{ requisition_requests : submits
   requisition_requests ||--|{ requisition_items : includes
@@ -78,7 +81,7 @@ erDiagram
 
 ---
 
-## 3. ตารางฐานข้อมูลทั้งหมด (25 ตาราง) และกลไกรักษาความถูกต้องของข้อมูล
+## 3. ตารางฐานข้อมูลทั้งหมด (26 ตาราง) และกลไกรักษาความถูกต้องของข้อมูล
 
 1. **`roles`** (`id` PK, `code` UNIQUE, `name_th`, `description`) — 5 บทบาทหลัก (`admin`, `it_support`, `employee`, `finance`, `purchasing`)
 2. **`permissions`** (`id` PK, `code` UNIQUE, `description`) — 30 สิทธิ์ย่อยระดับปฏิบัติการ
@@ -105,8 +108,9 @@ erDiagram
 23. **`repair_records`** (`id` PK, `repair_request_id` FK, `status`, `detail`, `cost`, `recorded_by` FK, `recorded_at`) — Timeline ของงานซ่อม
 24. **`import_batches`** (`id` PK, `type`, `filename`, `total_rows`, `success_rows`, `failed_rows`, `errors` JSON, `created_by` FK, `created_at`) — ประวัติการนำเข้า Excel
 25. **`settings`** (`key` PK, `value`, `description`) — ค่าตั้งระบบ และแถวล็อกสำหรับออกเลขที่เอกสาร (`sequence_lock_*`)
+26. **`handover_documents`** (`id` PK, `doc_no` UNIQUE เช่น `HO-2026-0001`, `doc_type` ENUM `assignment|borrow`, `assignment_id` UNIQUE FK, `borrow_request_id` UNIQUE FK, `issued_by` FK, `issued_at`) — ใบส่งมอบ อ้างอิงการมอบหมายหรือใบยืมอย่างใดอย่างหนึ่ง
 
-*หมายเหตุ:* ในฐานข้อมูลจริงจะเห็น 27 ตาราง เพราะ Knex สร้าง `knex_migrations` และ `knex_migrations_lock` ไว้จดว่ารัน migration ใดแล้ว
+*หมายเหตุ:* ในฐานข้อมูลจริงจะเห็น 28 ตาราง เพราะ Knex สร้าง `knex_migrations` และ `knex_migrations_lock` ไว้จดว่ารัน migration ใดแล้ว
 
 **เวลา:** ฐานข้อมูลเก็บเวลาเป็น UTC ทั้งหมด หน้าเว็บและรายงานแปลงเป็นเวลาไทย (`APP_TIMEZONE`)
 

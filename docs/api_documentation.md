@@ -71,6 +71,8 @@ Base URL: `/api`
 | `POST` | `/api/borrows` | `borrow.request` | ส่งคำขอยืมอุปกรณ์ที่พร้อมใช้งาน |
 | `POST` | `/api/borrows/:id/review` | `borrow.approve` | อนุมัติ/ปฏิเสธคำขอยืม (ป้องกันการอนุมัติคำขอตนเอง) |
 | `POST` | `/api/borrows/:id/handover` | `borrow.handover` | IT Support บันทึกส่งมอบอุปกรณ์ (ล็อกแถวทรัพย์สิน + เปลี่ยนสถานะเป็น `borrowed`) |
+| `POST` | `/api/handover-documents` | `asset.manage` (มอบหมาย) / `borrow.handover` (ยืม) | ออกใบส่งมอบ รับ `{ assignmentId }` หรือ `{ borrowRequestId }` (ออกซ้ำได้เลขที่เดิม) |
+| `GET` | `/api/handover-documents/:id` | เหมือนข้อบน | ข้อมูลใบส่งมอบสำหรับดูตัวอย่างและพิมพ์ |
 | `POST` | `/api/borrows/:id/return` | `borrow.handover` | IT Support บันทึกรับคืนอุปกรณ์พร้อมระบุสภาพ |
 | `POST` | `/api/borrows/:id/cancel` | `borrow.request\|borrow.approve` | ยกเลิกคำขอที่รออนุมัติ หรืออนุมัติแล้วแต่ยังไม่ส่งมอบ รับ `{ reason }` (บังคับเมื่ออนุมัติแล้ว) |
 | `GET` | `/api/requisitions` | `requisition.read_all\|requisition.read_own` | รายการคำขอเบิกวัสดุสิ้นเปลือง |

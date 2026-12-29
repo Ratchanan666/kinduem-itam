@@ -16,6 +16,7 @@ import {
   todayLocal,
 } from '../lib/format';
 import { EmployeePicker } from '../components/EmployeePicker';
+import { HandoverButton } from '../components/HandoverButton';
 import { Badge, Field, Modal } from '../components/ui';
 import { BarcodePrintModal, BarcodeSvg } from '../components/BarcodeTools';
 import { AssetFormModal, AssetItem, CategoryOption, DeptOption, LocationOption } from './AssetsPage';
@@ -250,10 +251,10 @@ export default function AssetDetailPage() {
           {tab === 'assignments' && (
             <table className="w-full">
               <thead className="bg-slate-50">
-                <tr><th className="th">ประเภท</th><th className="th">พนักงาน</th><th className="th">วันที่รับมอบ</th><th className="th">วันที่คืน</th><th className="th">ผู้ดำเนินการ</th><th className="th">หมายเหตุ</th></tr>
+                <tr><th className="th">ประเภท</th><th className="th">พนักงาน</th><th className="th">วันที่รับมอบ</th><th className="th">วันที่คืน</th><th className="th">ผู้ดำเนินการ</th><th className="th">หมายเหตุ</th>{canManage && <th className="th">เอกสาร</th>}</tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {assignments.length === 0 && <tr><td colSpan={6} className="py-8 text-center text-sm text-slate-500">ยังไม่มีประวัติการมอบหมาย</td></tr>}
+                {assignments.length === 0 && <tr><td colSpan={canManage ? 7 : 6} className="py-8 text-center text-sm text-slate-500">ยังไม่มีประวัติการมอบหมาย</td></tr>}
                 {assignments.map((r) => (
                   <tr key={r.id}>
                     <td className="td"><Badge tone={r.type === 'borrow' ? 'amber' : 'blue'}>{r.type === 'borrow' ? 'ยืมชั่วคราว' : 'ประจำตำแหน่ง'}</Badge></td>
@@ -262,6 +263,7 @@ export default function AssetDetailPage() {
                     <td className="td">{r.returnedAt ? formatDateTime(r.returnedAt) : <Badge tone="green">กำลังถือครอง</Badge>}</td>
                     <td className="td">{r.assignedBy ?? '-'}</td>
                     <td className="td">{r.note ?? '-'}</td>
+                    {canManage && <td className="td">{r.type === 'permanent' ? <HandoverButton target={{ assignmentId: r.id }} /> : '-'}</td>}
                   </tr>
                 ))}
               </tbody>

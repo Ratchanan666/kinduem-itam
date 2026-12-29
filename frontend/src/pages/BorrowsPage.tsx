@@ -6,6 +6,7 @@ import { useToast } from '../lib/toast';
 import { BORROW_STATUS_LABEL, formatDate, formatDateTime, todayLocal } from '../lib/format';
 import { CancelRequestModal } from '../components/CancelRequestModal';
 import { EmployeePicker } from '../components/EmployeePicker';
+import { HandoverButton } from '../components/HandoverButton';
 import { Badge, ConfirmDialog, Field, Modal, PageInfo, Pagination, TableState } from '../components/ui';
 
 interface BorrowItemRow {
@@ -180,6 +181,9 @@ export default function BorrowsPage() {
                     )}
                     {canHandover && r.status === 'approved' && (
                       <button className="btn-primary mr-1 py-1.5 text-xs" onClick={() => setModal({ type: 'handover', row: r })}>ส่งมอบอุปกรณ์</button>
+                    )}
+                    {canHandover && (r.status === 'handed_over' || r.status === 'returned') && (
+                      <HandoverButton target={{ borrowRequestId: r.id }} className="mr-1" />
                     )}
                     {canHandover && r.status === 'handed_over' && (
                       <button className="btn-primary mr-1 py-1.5 text-xs" onClick={() => setModal({ type: 'return', row: r })}>รับคืนอุปกรณ์</button>
