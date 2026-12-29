@@ -67,7 +67,7 @@ export async function api<T = unknown>(path: string, opts: { method?: string; bo
     onUnauthorized();
   }
   const ct = res.headers.get('content-type') ?? '';
-  if (res.ok && (ct.includes('spreadsheetml') || ct.includes('application/pdf'))) return (await res.blob()) as T;
+  if (res.ok && (ct.includes('spreadsheetml') || ct.includes('application/pdf') || ct.startsWith('image/'))) return (await res.blob()) as T;
   if (res.status === 204) return undefined as T;
   const data = await res.json().catch(() => null);
   if (!res.ok) {

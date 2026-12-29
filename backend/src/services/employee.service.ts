@@ -99,6 +99,26 @@ export async function updateEmployee(req: Request, id: number, d: EmployeeInput)
   return getEmployee(id);
 }
 
+// ---------------- Own profile ----------------
+/** Contact details only: name, department and position stay under the administrator's control. */
+export const ownProfileSchema = employeeSchema.pick({ email: true, phone: true });
+
+export const getOwnProfile = async (req: Request) => ({
+  employee: req.user!.employeeId ? await getEmployee(req.user!.employeeId) : null,
+});
+
+export async function updateOwnProfile(req: Request, d: z.infer<typeof ownProfileSchema>) {
+  const id = req.user!.employeeId;
+  if (!id) throw badRequest('บัญชีผู้ใช้นี้ยังไม่ได้ผูกกับข้อมูลพนักงาน กรุณาติดต่อผู้ดูแลระบบ');
+  await db.transaction(async (trx) => {
+    const cur = await trx('employees').where({ id }).forUpdate().first();
+    if (d.email && (await trx('employees').where({ email: d.email }).whereNot({ id }).first())) throw conflict('อีเมลนี้ถูกใช้กับพนักงานคนอื่นแล้ว');
+    await trx('employees').where({ id }).update({ email: d.email, phone: d.phone });
+    await writeAudit(req, { action: 'UPDATE_PROFILE', entity: 'employee', entityId: id, oldValues: { email: cur.email, phone: cur.phone }, newValues: d }, trx);
+  });
+  return getOwnProfile(req);
+}
+
 // ---------------- Excel import ----------------
 const HEADERS: Record<string, string> = {
   employee_code: 'employeeCode', 'รหัสพนักงาน': 'employeeCode', 'รหัส': 'employeeCode',

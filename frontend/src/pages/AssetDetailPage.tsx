@@ -18,7 +18,7 @@ import {
 import { EmployeePicker } from '../components/EmployeePicker';
 import { HandoverButton } from '../components/HandoverButton';
 import { Badge, Field, Modal } from '../components/ui';
-import { BarcodePrintModal, BarcodeSvg } from '../components/BarcodeTools';
+import { BarcodePrintModal, BarcodeSvg, QrSvg } from '../components/BarcodeTools';
 import { AssetFormModal, AssetItem, CategoryOption, DeptOption, LocationOption } from './AssetsPage';
 
 interface AssignmentRow {
@@ -209,16 +209,17 @@ export default function AssetDetailPage() {
 
         <div className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-5 text-center shadow-sm">
           <div>
-            <h3 className="mb-1 font-semibold text-slate-800">Barcode ประจำทรัพย์สิน</h3>
+            <h3 className="mb-1 font-semibold text-slate-800">Barcode / QR Code ประจำทรัพย์สิน</h3>
             <p className="mb-3 text-xs text-slate-500">{companyName}</p>
             <div className="rounded-lg border border-slate-200 p-3">
               <div className="truncate text-xs font-semibold text-slate-700">{asset.name}</div>
               <BarcodeSvg value={asset.assetCode} height={48} width={1.7} />
+              <QrSvg value={asset.assetCode} size={112} />
             </div>
           </div>
           {canBarcode && (
             <button className="btn-secondary mt-4 w-full" onClick={() => setModal('print')}>
-              พิมพ์สติกเกอร์ Barcode Label
+              พิมพ์สติกเกอร์ Barcode / QR Code
             </button>
           )}
         </div>

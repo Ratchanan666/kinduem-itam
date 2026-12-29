@@ -19,6 +19,7 @@ const ReportsPage = lazy(() => import('./pages/ReportsPage'));
 const UsersPage = lazy(() => import('./pages/UsersPage'));
 const SettingsPage = lazy(() => import('./pages/SettingsPage'));
 const HandoverDocumentPage = lazy(() => import('./pages/HandoverDocumentPage'));
+const ProfilePage = lazy(() => import('./pages/ProfilePage'));
 const ChangePasswordPage = lazy(() => import('./pages/ChangePasswordPage'));
 
 function Need({ perm, children }: { perm: string | string[]; children: ReactNode }) {
@@ -62,6 +63,7 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
                 <Route path="/reports" element={<Need perm="report.view"><ReportsPage /></Need>} />
                 <Route path="/users" element={<Need perm="user.manage"><UsersPage /></Need>} />
                 <Route path="/settings" element={<Need perm="setting.manage"><SettingsPage /></Need>} />
+                <Route path="/profile" element={<ProfilePage />} />
                 <Route path="/change-password" element={<ChangePasswordPage />} />
               </Route>
               <Route element={<Protected bare />}>

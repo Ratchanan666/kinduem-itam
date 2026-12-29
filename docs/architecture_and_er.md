@@ -76,12 +76,13 @@ erDiagram
   employees ||--o{ repair_requests : reported_by
   vendors ||--o{ repair_requests : serviced_by
   repair_requests ||--|{ repair_records : timeline
+  repair_requests ||--o{ repair_photos : shows
   users ||--o{ import_batches : imports
 ```
 
 ---
 
-## 3. ตารางฐานข้อมูลทั้งหมด (26 ตาราง) และกลไกรักษาความถูกต้องของข้อมูล
+## 3. ตารางฐานข้อมูลทั้งหมด (27 ตาราง) และกลไกรักษาความถูกต้องของข้อมูล
 
 1. **`roles`** (`id` PK, `code` UNIQUE, `name_th`, `description`) — 5 บทบาทหลัก (`admin`, `it_support`, `employee`, `finance`, `purchasing`)
 2. **`permissions`** (`id` PK, `code` UNIQUE, `description`) — 30 สิทธิ์ย่อยระดับปฏิบัติการ
@@ -104,11 +105,12 @@ erDiagram
 19. **`requisition_items`** (`id` PK, `requisition_request_id` FK, `consumable_id` FK, `quantity_requested`, `quantity_issued`, UNIQUE `(requisition_request_id, consumable_id)`)
 20. **`consumable_transactions`** (`id` PK, `consumable_id` FK, `type` ENUM `IN|OUT|ADJUST`, `quantity`, `balance_after`, `pack_count`, `pack_size`, `requisition_item_id` FK, `note`, `created_by` FK, `created_at`)
 21. **`vendors`** (`id` PK, `name` UNIQUE, `contact`, `is_active`) — ร้าน/ศูนย์ซ่อมภายนอก
-22. **`repair_requests`** (`id` PK, `repair_no` UNIQUE, `asset_id` FK, `reported_by_employee_id` FK, `reported_at`, `symptom`, `repair_type` ENUM `in_house|external`, `status` ENUM, `assigned_to` FK, `vendor_id` FK, `cost` DECIMAL(12,2), `completed_at`, `result_detail`)
+22. **`repair_requests`** (`id` PK, `repair_no` UNIQUE, `asset_id` FK, `reported_by_employee_id` FK, `reported_at`, `symptom`, `urgency` ENUM `low|normal|high|critical`, `repair_type` ENUM `in_house|external`, `status` ENUM, `assigned_to` FK, `vendor_id` FK, `cost` DECIMAL(12,2), `completed_at`, `result_detail`)
 23. **`repair_records`** (`id` PK, `repair_request_id` FK, `status`, `detail`, `cost`, `recorded_by` FK, `recorded_at`) — Timeline ของงานซ่อม
 24. **`import_batches`** (`id` PK, `type`, `filename`, `total_rows`, `success_rows`, `failed_rows`, `errors` JSON, `created_by` FK, `created_at`) — ประวัติการนำเข้า Excel
 25. **`settings`** (`key` PK, `value`, `description`) — ค่าตั้งระบบ และแถวล็อกสำหรับออกเลขที่เอกสาร (`sequence_lock_*`)
 26. **`handover_documents`** (`id` PK, `doc_no` UNIQUE เช่น `HO-2026-0001`, `doc_type` ENUM `assignment|borrow`, `assignment_id` UNIQUE FK, `borrow_request_id` UNIQUE FK, `issued_by` FK, `issued_at`) — ใบส่งมอบ อ้างอิงการมอบหมายหรือใบยืมอย่างใดอย่างหนึ่ง
+27. **`repair_photos`** (`id` PK, `repair_request_id` FK, `mime_type`, `data` MEDIUMBLOB, `created_at`) — รูปอาการเสีย เก็บในฐานข้อมูลเพื่อให้สำรองข้อมูลได้ครบในไฟล์เดียว
 
 *หมายเหตุ:* ในฐานข้อมูลจริงจะเห็น 28 ตาราง เพราะ Knex สร้าง `knex_migrations` และ `knex_migrations_lock` ไว้จดว่ารัน migration ใดแล้ว
 

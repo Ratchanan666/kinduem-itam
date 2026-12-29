@@ -1,12 +1,16 @@
-import { FormEvent, useEffect, useState } from 'react';
+import { ChangeEvent, FormEvent, useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { api, ApiError } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { useDebounced, useFetch } from '../lib/hooks';
 import { useToast } from '../lib/toast';
-import { REPAIR_STATUS_LABEL, REPAIR_TYPE_LABEL, formatDateTime, formatMoney } from '../lib/format';
+import { shrinkPhoto } from '../lib/image';
+import { REPAIR_STATUS_LABEL, REPAIR_TYPE_LABEL, REPAIR_URGENCY_LABEL, REPAIR_URGENCY_TONE, formatDateTime, formatMoney } from '../lib/format';
 import { EmployeePicker } from '../components/EmployeePicker';
 import { Badge, Field, Modal, PageInfo, Pagination, TableState } from '../components/ui';
+
+const MAX_PHOTOS = 3;
+type Urgency = 'low' | 'normal' | 'high' | 'critical';
 
 export interface RepairItem {
   id: number;
@@ -24,6 +28,8 @@ export interface RepairItem {
   departmentName: string | null;
   reportedAt: string;
   symptom: string;
+  urgency: Urgency;
+  photoCount: number;
   repairType: 'in_house' | 'external' | null;
   status: 'pending_review' | 'in_progress' | 'sent_external' | 'completed' | 'unrepairable';
   assignedTo: number | null;
@@ -64,6 +70,7 @@ export default function RepairsPage() {
   const q = useDebounced(search);
   const [status, setStatus] = useState('');
   const [repairType, setRepairType] = useState('');
+  const [urgency, setUrgency] = useState('');
   const [page, setPage] = useState(1);
 
   const [modal, setModal] = useState<
@@ -86,8 +93,9 @@ export default function RepairsPage() {
     if (q) p.set('search', q);
     if (status) p.set('status', status);
     if (repairType) p.set('repairType', repairType);
+    if (urgency) p.set('urgency', urgency);
     return api<{ items: RepairItem[]; pagination: PageInfo }>(`/repairs?${p}`);
-  }, [q, status, repairType, page]);
+  }, [q, status, repairType, urgency, page]);
 
   const rows = list.data?.items ?? [];
 
@@ -117,6 +125,10 @@ export default function RepairsPage() {
         <select className="input max-w-[14rem]" value={repairType} onChange={(e) => { setRepairType(e.target.value); setPage(1); }}>
           <option value="">ทุกประเภทการซ่อม</option>
           {Object.entries(REPAIR_TYPE_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+        </select>
+        <select className="input max-w-[12rem]" value={urgency} onChange={(e) => { setUrgency(e.target.value); setPage(1); }}>
+          <option value="">ทุกระดับความเร่งด่วน</option>
+          {Object.entries(REPAIR_URGENCY_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
         </select>
       </div>
 
@@ -157,7 +169,9 @@ export default function RepairsPage() {
                   </td>
                 )}
                 <td className="td max-w-xs text-xs">
-                  <div className="line-clamp-2">{r.symptom}</div>
+                  <Badge tone={REPAIR_URGENCY_TONE[r.urgency]}>{REPAIR_URGENCY_LABEL[r.urgency]}</Badge>
+                  {r.photoCount > 0 && <span className="ml-1 text-slate-500">รูป {r.photoCount}</span>}
+                  <div className="mt-0.5 line-clamp-2">{r.symptom}</div>
                   {r.resultDetail && <div className="mt-0.5 text-slate-500">ผลซ่อม: {r.resultDetail}</div>}
                 </td>
                 <td className="td text-xs">
@@ -212,6 +226,9 @@ function ReportRepairModal({ canManage, hasOwnEmployee, presetAssetId, onClose, 
   const [assetId, setAssetId] = useState(presetAssetId ? String(presetAssetId) : '');
   const [reportedByEmployeeId, setReportedByEmployeeId] = useState('');
   const [symptom, setSymptom] = useState('');
+  const [urgency, setUrgency] = useState<Urgency>('normal');
+  const [photos, setPhotos] = useState<Blob[]>([]);
+  const [preparing, setPreparing] = useState(false);
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -224,6 +241,19 @@ function ReportRepairModal({ canManage, hasOwnEmployee, presetAssetId, onClose, 
 
   const reportableAssets = (assets.data?.items ?? []).filter((a) => a.status !== 'retired' && a.status !== 'lost');
 
+  async function addPhotos(e: ChangeEvent<HTMLInputElement>) {
+    const files = [...(e.target.files ?? [])];
+    e.target.value = ''; // lets the same file be chosen again after removing it
+    if (!files.length) return;
+    if (photos.length + files.length > MAX_PHOTOS) return setErr(`แนบรูปได้ไม่เกิน ${MAX_PHOTOS} รูป`);
+    setPreparing(true); setErr('');
+    try {
+      const ready = await Promise.all(files.map(shrinkPhoto));
+      setPhotos((cur) => [...cur, ...ready]);
+    } catch (ex) { setErr((ex as Error).message); }
+    finally { setPreparing(false); }
+  }
+
   async function submit(e: FormEvent) {
     e.preventDefault();
     if (!assetId) return setErr('กรุณาเลือกอุปกรณ์ที่ต้องการแจ้งซ่อม');
@@ -232,14 +262,15 @@ function ReportRepairModal({ canManage, hasOwnEmployee, presetAssetId, onClose, 
 
     setBusy(true); setErr('');
     try {
-      await api('/repairs', {
-        method: 'POST',
-        body: {
-          assetId: Number(assetId),
-          ...(reportedByEmployeeId ? { reportedByEmployeeId: Number(reportedByEmployeeId) } : {}),
-          symptom: symptom.trim(),
-        },
-      });
+      const form = new FormData();
+      form.append('data', JSON.stringify({
+        assetId: Number(assetId),
+        ...(reportedByEmployeeId ? { reportedByEmployeeId: Number(reportedByEmployeeId) } : {}),
+        symptom: symptom.trim(),
+        urgency,
+      }));
+      photos.forEach((p, i) => form.append('photos', p, `photo${i + 1}.jpg`));
+      await api('/repairs', { method: 'POST', body: form });
       toast('success', 'ส่งใบแจ้งซ่อมเรียบร้อยแล้ว');
       onSaved();
     } catch (ex) { setErr(ex instanceof ApiError ? ex.message : 'ไม่สำเร็จ'); }
@@ -272,13 +303,56 @@ function ReportRepairModal({ canManage, hasOwnEmployee, presetAssetId, onClose, 
           <textarea rows={3} className="input" value={symptom} onChange={(e) => setSymptom(e.target.value)}
             placeholder="ระบุอาการเสียอย่างละเอียด เช่น หน้าจอกะพริบ เปิดเครื่องไม่ติด แบตเตอรี่เสื่อม..." />
         </Field>
+        <Field label="ความเร่งด่วน">
+          <select className="input" value={urgency} onChange={(e) => setUrgency(e.target.value as Urgency)}>
+            {Object.entries(REPAIR_URGENCY_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+          </select>
+        </Field>
+        <div>
+          <Field label={`รูปอาการเสีย (ไม่บังคับ ไม่เกิน ${MAX_PHOTOS} รูป)`}>
+            <input type="file" accept="image/jpeg,image/png,image/webp" multiple className="input" disabled={preparing || photos.length >= MAX_PHOTOS} onChange={addPhotos} />
+          </Field>
+          {preparing && <p className="mt-1 text-xs text-slate-500">กำลังเตรียมรูป...</p>}
+          {photos.length > 0 && (
+            <div className="mt-2 flex flex-wrap gap-2">
+              {photos.map((p, i) => (
+                <div key={i} className="text-center">
+                  <BlobImage blob={p} alt={`รูปที่ ${i + 1}`} />
+                  <button type="button" className="text-xs text-red-600 hover:underline" onClick={() => setPhotos(photos.filter((x) => x !== p))}>ลบรูป</button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
         <div className="flex justify-end gap-2 pt-2">
           <button type="button" className="btn-secondary" onClick={onClose}>ยกเลิก</button>
-          <button className="btn-primary" disabled={busy}>{busy ? 'กำลังบันทึก...' : 'ส่งแจ้งซ่อม'}</button>
+          <button className="btn-primary" disabled={busy || preparing}>{busy ? 'กำลังบันทึก...' : 'ส่งแจ้งซ่อม'}</button>
         </div>
       </form>
     </Modal>
   );
+}
+
+/** Thumbnail that opens the full picture in a new tab. */
+function BlobImage({ blob, alt }: { blob: Blob; alt: string }) {
+  const [url, setUrl] = useState('');
+  useEffect(() => {
+    const u = URL.createObjectURL(blob);
+    setUrl(u);
+    return () => URL.revokeObjectURL(u);
+  }, [blob]);
+  if (!url) return null;
+  return (
+    <a href={url} target="_blank" rel="noreferrer" title="เปิดรูปขนาดเต็ม">
+      <img src={url} alt={alt} className="h-24 w-24 rounded-lg border border-slate-200 object-cover" />
+    </a>
+  );
+}
+
+function RepairPhoto({ repairId, photoId, index }: { repairId: number; photoId: number; index: number }) {
+  const photo = useFetch(() => api<Blob>(`/repairs/${repairId}/photos/${photoId}`), [repairId, photoId]);
+  if (photo.error) return <div className="text-xs text-red-600">{photo.error}</div>;
+  return photo.data ? <BlobImage blob={photo.data} alt={`รูปอาการเสีย ${index}`} /> : <div className="h-24 w-24 animate-pulse rounded-lg bg-slate-200" />;
 }
 
 function ManageRepairModal({ row, showCost, onClose, onSaved }: {
@@ -287,6 +361,7 @@ function ManageRepairModal({ row, showCost, onClose, onSaved }: {
   const toast = useToast();
   const [status, setStatus] = useState<RepairItem['status']>(row.status === 'pending_review' ? 'in_progress' : row.status);
   const [repairType, setRepairType] = useState<'in_house' | 'external'>(row.repairType ?? 'in_house');
+  const [urgency, setUrgency] = useState<Urgency>(row.urgency);
   const [assignedTo, setAssignedTo] = useState(row.assignedTo ? String(row.assignedTo) : '');
   const [vendorId, setVendorId] = useState(row.vendorId ? String(row.vendorId) : '');
   const [newVendorName, setNewVendorName] = useState('');
@@ -324,6 +399,7 @@ function ManageRepairModal({ row, showCost, onClose, onSaved }: {
     try {
       const body: Record<string, unknown> = {
         status,
+        urgency,
         repairType: effectiveType,
         assignedTo: assignedTo ? Number(assignedTo) : null,
         vendorId: effectiveType === 'external' && vendorId ? Number(vendorId) : null,
@@ -366,6 +442,12 @@ function ManageRepairModal({ row, showCost, onClose, onSaved }: {
             <select className="input" value={status === 'sent_external' ? 'external' : repairType} onChange={(e) => setRepairType(e.target.value as any)}>
               <option value="in_house">ซ่อมภายใน (In-house Repair)</option>
               <option value="external">ส่งซ่อมภายนอก (External Repair)</option>
+            </select>
+          </Field>
+
+          <Field label="ความเร่งด่วน">
+            <select className="input" value={urgency} onChange={(e) => setUrgency(e.target.value as Urgency)}>
+              {Object.entries(REPAIR_URGENCY_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
             </select>
           </Field>
 
@@ -418,7 +500,7 @@ function ManageRepairModal({ row, showCost, onClose, onSaved }: {
 }
 
 function RepairDetailModal({ id, showCost, onClose }: { id: number; showCost: boolean; onClose: () => void }) {
-  const detail = useFetch(() => api<{ repair: RepairItem; records: RepairRecordRow[] }>(`/repairs/${id}`), [id]);
+  const detail = useFetch(() => api<{ repair: RepairItem; photoIds: number[]; records: RepairRecordRow[] }>(`/repairs/${id}`), [id]);
 
   return (
     <Modal title="ประวัติและรายละเอียดการซ่อม" onClose={onClose} wide>
@@ -438,9 +520,21 @@ function RepairDetailModal({ id, showCost, onClose }: { id: number; showCost: bo
             <div><dt className="text-slate-500">ประเภทการซ่อม</dt><dd>{detail.data.repair.repairType ? REPAIR_TYPE_LABEL[detail.data.repair.repairType] : '-'}</dd></div>
             <div><dt className="text-slate-500">ร้าน / ผู้ดำเนินการ</dt><dd>{detail.data.repair.vendorName ?? detail.data.repair.assignedToName ?? '-'}</dd></div>
             {showCost && <div><dt className="text-slate-500">ค่าใช้จ่าย</dt><dd className="font-mono font-semibold">{formatMoney(detail.data.repair.cost)}</dd></div>}
+            <div><dt className="text-slate-500">ความเร่งด่วน</dt>
+              <dd><Badge tone={REPAIR_URGENCY_TONE[detail.data.repair.urgency]}>{REPAIR_URGENCY_LABEL[detail.data.repair.urgency]}</Badge></dd>
+            </div>
             <div className="col-span-2 sm:col-span-3"><dt className="text-slate-500">อาการเสีย</dt><dd>{detail.data.repair.symptom}</dd></div>
             <div className="col-span-2 sm:col-span-3"><dt className="text-slate-500">รายละเอียดผลการซ่อม</dt><dd>{detail.data.repair.resultDetail ?? '-'}</dd></div>
           </dl>
+
+          {detail.data.photoIds.length > 0 && (
+            <div>
+              <h4 className="mb-2 text-xs font-semibold text-slate-500">รูปอาการเสีย (กดเพื่อดูขนาดเต็ม)</h4>
+              <div className="flex flex-wrap gap-2">
+                {detail.data.photoIds.map((pid, i) => <RepairPhoto key={pid} repairId={id} photoId={pid} index={i + 1} />)}
+              </div>
+            </div>
+          )}
 
           <div>
             <h4 className="mb-2 text-xs font-semibold uppercase text-slate-500">บันทึกประวัติการดำเนินการซ่อม (Timeline)</h4>

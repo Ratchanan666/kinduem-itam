@@ -13,6 +13,7 @@ const MENU: { to: string; label: string; end?: boolean; anyPerm?: string[] }[] =
   { to: '/reports', label: 'รายงาน (Reports)', anyPerm: ['report.view'] },
   { to: '/users', label: 'ผู้ใช้งาน (Users)', anyPerm: ['user.manage'] },
   { to: '/settings', label: 'ตั้งค่าระบบ (Settings)', anyPerm: ['setting.manage'] },
+  { to: '/profile', label: 'ข้อมูลส่วนตัว', end: true },
   { to: '/change-password', label: 'เปลี่ยนรหัสผ่าน', end: true },
 ];
 

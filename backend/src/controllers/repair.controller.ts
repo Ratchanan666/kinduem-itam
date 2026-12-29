@@ -2,8 +2,8 @@ import { Request, Response } from 'express';
 import * as svc from '../services/repair.service';
 import { badRequest } from '../utils/errors';
 
-const idParam = (req: Request) => {
-  const n = Number(req.params.id);
+const idParam = (req: Request, name = 'id') => {
+  const n = Number(req.params[name]);
   if (!Number.isInteger(n) || n < 1) throw badRequest('รหัสไม่ถูกต้อง');
   return n;
 };
@@ -14,8 +14,13 @@ export const list = async (req: Request, res: Response) =>
 export const detail = async (req: Request, res: Response) =>
   res.json(await svc.getRepairDetail(req, idParam(req)));
 
+export const photo = async (req: Request, res: Response) => {
+  const p = await svc.getRepairPhoto(req, idParam(req), idParam(req, 'photoId'));
+  res.set({ 'Content-Type': p.mimeType, 'Cache-Control': 'private, no-store' }).send(p.data);
+};
+
 export const create = async (req: Request, res: Response) =>
-  res.status(201).json(await svc.createRepair(req, req.body));
+  res.status(201).json(await svc.createRepair(req, req.body, ((req.files ?? []) as Express.Multer.File[]).map((f) => f.buffer)));
 
 export const update = async (req: Request, res: Response) =>
   res.json(await svc.updateRepair(req, idParam(req), req.body));

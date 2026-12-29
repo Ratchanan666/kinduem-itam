@@ -1,7 +1,7 @@
 import { FormEvent, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import JsBarcode from 'jsbarcode';
-import { BrowserMultiFormatReader, IScannerControls } from '@zxing/browser';
+import { BrowserMultiFormatReader, BrowserQRCodeSvgWriter, IScannerControls } from '@zxing/browser';
 import { api, ApiError } from '../lib/api';
 import { ASSET_STATUS_LABEL, ASSET_STATUS_TONE, formatDate } from '../lib/format';
 import { Badge, Modal } from './ui';
@@ -26,6 +26,28 @@ export function BarcodeSvg({ value, height = 44, width = 1.6 }: { value: string;
   return <svg ref={ref} className="mx-auto max-w-full" />;
 }
 
+/** QR Code holding the asset code, the same value as the barcode, so either one can be scanned. */
+export function QrSvg({ value, size = 96 }: { value: string; size?: number }) {
+  const ref = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!ref.current || !value) return;
+    try {
+      const svg = new BrowserQRCodeSvgWriter().write(value, 0, 0); // one unit per square, scaled by the viewBox
+      svg.setAttribute('width', String(size));
+      svg.setAttribute('height', String(size));
+      svg.setAttribute('shape-rendering', 'crispEdges');
+      svg.setAttribute('role', 'img');
+      svg.setAttribute('aria-label', `QR Code ${value}`);
+      ref.current.replaceChildren(svg);
+    } catch {
+      ref.current.replaceChildren();
+    }
+  }, [value, size]);
+  return <div ref={ref} className="qr flex justify-center" />;
+}
+
+type LabelFormat = 'barcode' | 'qr' | 'both';
+
 export interface BarcodeLabelItem {
   id: number;
   assetCode: string;
@@ -46,6 +68,7 @@ export function BarcodePrintModal({
   onClose: () => void;
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const [format, setFormat] = useState<LabelFormat>('barcode');
 
   function printLabels() {
     if (!containerRef.current) return;
@@ -55,7 +78,7 @@ export function BarcodePrintModal({
 <html lang="th">
 <head>
   <meta charset="utf-8" />
-  <title>พิมพ์สติกเกอร์ Barcode - KINDUEM</title>
+  <title>พิมพ์สติกเกอร์ Barcode / QR Code - KINDUEM</title>
   <style>
     * { box-sizing: border-box; font-family: "Sarabun", "Tahoma", sans-serif; }
     body { margin: 12px; color: #0f172a; }
@@ -65,6 +88,7 @@ export function BarcodePrintModal({
     .nm { font-size: 12px; font-weight: 600; margin: 2px 0 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .meta { font-size: 10px; color: #475569; margin-top: 2px; }
     svg { max-width: 100%; height: auto; }
+    .code { font-family: monospace; font-size: 12px; font-weight: 600; }
     @media print { body { margin: 0; } }
   </style>
 </head>
@@ -79,10 +103,17 @@ export function BarcodePrintModal({
   }
 
   return (
-    <Modal title={`พิมพ์สติกเกอร์ Barcode (${items.length} รายการ)`} onClose={onClose} wide>
+    <Modal title={`พิมพ์สติกเกอร์ Barcode / QR Code (${items.length} รายการ)`} onClose={onClose} wide>
       <div className="space-y-4">
         <div className="flex items-center justify-between">
-          <p className="text-xs text-slate-500">มาตรฐาน Code 128 พร้อมติดอุปกรณ์ IT สำนักงานใหญ่</p>
+          <label className="flex items-center gap-2 text-sm">
+            รูปแบบ
+            <select className="input w-auto" value={format} onChange={(e) => setFormat(e.target.value as LabelFormat)}>
+              <option value="barcode">Barcode (Code 128)</option>
+              <option value="qr">QR Code</option>
+              <option value="both">Barcode และ QR Code</option>
+            </select>
+          </label>
           <div className="flex gap-2">
             <button type="button" className="btn-secondary" onClick={onClose}>ปิด</button>
             <button type="button" className="btn-primary" onClick={printLabels}>สั่งพิมพ์ (Print)</button>
@@ -93,7 +124,10 @@ export function BarcodePrintModal({
             <div key={item.id} className="label rounded-lg border border-slate-300 bg-white p-3 text-center">
               <div className="co text-xs font-bold text-brand-900">{companyName}</div>
               <div className="nm truncate text-sm font-semibold text-slate-800">{item.name}</div>
-              <BarcodeSvg value={item.assetCode} height={40} width={1.5} />
+              {format !== 'barcode' && <QrSvg value={item.assetCode} />}
+              {format === 'qr'
+                ? <div className="code font-mono text-sm font-semibold">{item.assetCode}</div>
+                : <BarcodeSvg value={item.assetCode} height={40} width={1.5} />}
               <div className="meta text-xs text-slate-500">
                 {item.categoryName}
                 {item.serialNumber ? ` • SN: ${item.serialNumber}` : ''}
@@ -196,10 +230,10 @@ export function BarcodeScannerModal({ onClose }: { onClose: () => void }) {
   }, [useCamera]);
 
   return (
-    <Modal title="สแกนและตรวจสอบ Barcode ทรัพย์สิน" onClose={onClose}>
+    <Modal title="สแกนและตรวจสอบ Barcode / QR Code ทรัพย์สิน" onClose={onClose}>
       <div className="space-y-4 text-sm">
         <p className="text-slate-600">
-          รองรับเครื่องยิงบาร์โค้ด (USB / Bluetooth Scanner) โดยยิงที่ช่องด้านล่างได้ทันที หรือเปิดกล้องเพื่อสแกน
+          รองรับเครื่องยิงบาร์โค้ด (USB / Bluetooth Scanner) โดยยิงที่ช่องด้านล่างได้ทันที หรือเปิดกล้องเพื่อสแกน Barcode หรือ QR Code
         </p>
         <form onSubmit={handleSubmit} className="flex gap-2">
           <input
@@ -216,7 +250,7 @@ export function BarcodeScannerModal({ onClose }: { onClose: () => void }) {
 
         <div>
           <button type="button" className="btn-secondary text-xs" onClick={() => setUseCamera((v) => !v)}>
-            {useCamera ? 'ปิดกล้องสแกน' : 'เปิดกล้องสแกน Barcode'}
+            {useCamera ? 'ปิดกล้องสแกน' : 'เปิดกล้องสแกน Barcode / QR Code'}
           </button>
         </div>
 

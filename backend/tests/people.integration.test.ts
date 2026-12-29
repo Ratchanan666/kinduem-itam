@@ -109,6 +109,38 @@ describe('employees', () => {
   });
 });
 
+describe('own profile', () => {
+  it('lets people change only their own email and phone', async () => {
+    const role = await db('roles').where({ code: 'employee' }).first();
+    const [mine] = await db('employees').insert({ employee_code: 'ITPME', first_name: 'เจ้าของ', last_name: 'โปรไฟล์', email: 'itpme@example.com', position: 'เดิม' });
+    const [other] = await db('employees').insert({ employee_code: 'ITPOTHER', first_name: 'คนอื่น', last_name: 'x', email: 'itpother@example.com' });
+    await db('users').insert({ username: 'itp_me', password_hash: await bcrypt.hash(PASS, 4), role_id: role.id, employee_id: mine });
+    try {
+      const token = (await request(app).post('/api/auth/login').send({ username: 'itp_me', password: PASS })).body.accessToken;
+      const put = (body: object) => request(app).put('/api/auth/profile').set({ Authorization: `Bearer ${token}` }).send(body);
+
+      const ok = await put({ email: 'ITPME2@example.com', phone: ' 081-000-0000 ', position: 'ผู้จัดการ', firstName: 'แอบแก้', status: 'resigned' });
+      expect(ok.status).toBe(200);
+      expect(ok.body.employee).toMatchObject({ id: mine, email: 'itpme2@example.com', phone: '081-000-0000', position: 'เดิม', firstName: 'เจ้าของ', status: 'active' });
+      expect((await put({ email: 'itpother@example.com', phone: '' })).status).toBe(409);
+      expect((await put({ email: 'not-an-email', phone: '' })).status).toBe(400);
+      expect((await db('employees').where({ id: other }).first()).email).toBe('itpother@example.com');
+      expect((await request(app).get('/api/auth/profile')).status).toBe(401);
+    } finally {
+      const me = await db('users').where({ username: 'itp_me' }).first();
+      await db('refresh_tokens').where({ user_id: me.id }).del();
+      await db('users').where({ id: me.id }).del();
+      await db('employees').whereIn('id', [mine, other]).del();
+    }
+  });
+
+  it('tells an account without an employee record that there is nothing to edit', async () => {
+    const auth = { Authorization: `Bearer ${(await request(app).post('/api/auth/login').send({ username: 'itp_admin', password: PASS })).body.accessToken}` };
+    expect((await request(app).get('/api/auth/profile').set(auth)).body.employee).toBeNull();
+    expect((await request(app).put('/api/auth/profile').set(auth).send({ email: '', phone: '1' })).status).toBe(400);
+  });
+});
+
 describe('users', () => {
   it('creates a user linked to an employee, forces password change, blocks duplicates', async () => {
     const a = bearer('admin');

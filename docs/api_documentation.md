@@ -13,6 +13,7 @@ Base URL: `/api`
 | `POST` | `/api/auth/refresh` | Cookie | หมุนเวียน refresh token (ตรวจจับ token reuse) และคืน `accessToken` ใหม่ |
 | `POST` | `/api/auth/logout` | Public/Auth | เพิกถอน refresh token และล้าง cookie |
 | `GET` | `/api/auth/me` | Authenticated | คืนข้อมูลผู้ใช้ บทบาท พนักงานที่ผูก และรายการ `permissions` ล่าสุดจาก DB |
+| `GET/PUT` | `/api/auth/profile` | Authenticated | ดูข้อมูลพนักงานของตนเอง และแก้ไข `{ email, phone }` เท่านั้น |
 | `POST` | `/api/auth/change-password` | Authenticated | รับ `{ currentPassword, newPassword }` เปลี่ยนรหัสผ่านและเพิกถอนเซสชันเดิมทั้งหมด |
 
 ## 2. User Management (`/api/users`)
@@ -86,9 +87,10 @@ Base URL: `/api`
 
 | Method | Path | สิทธิ์ | รายละเอียด |
 |---|---|---|---|
-| `GET` | `/api/repairs` | `repair.read_all\|repair.read_own` | รายการแจ้งซ่อม ค้นหา/กรองตามสถานะและประเภทการซ่อม |
-| `GET` | `/api/repairs/:id` | `repair.read_all\|repair.read_own` | รายละเอียดใบแจ้งซ่อมและ Timeline ประวัติการซ่อม (`repair_records`) |
-| `POST` | `/api/repairs` | `repair.report` | แจ้งซ่อมอุปกรณ์ (พนักงานแจ้งได้เฉพาะเครื่องที่ตนถือครอง) |
+| `GET` | `/api/repairs` | `repair.read_all\|repair.read_own` | รายการแจ้งซ่อม ค้นหา/กรองตามสถานะ ประเภทการซ่อม และความเร่งด่วน (`urgency`) |
+| `GET` | `/api/repairs/:id` | `repair.read_all\|repair.read_own` | รายละเอียดใบแจ้งซ่อมและ Timeline ประวัติการซ่อม (`repair_records`) พร้อม `photoIds` |
+| `GET` | `/api/repairs/:id/photos/:photoId` | `repair.read_all\|repair.read_own` | ไฟล์รูปอาการเสีย (เห็นเฉพาะผู้ที่มีสิทธิ์ดูใบแจ้งซ่อมนั้น) |
+| `POST` | `/api/repairs` | `repair.report` | แจ้งซ่อมอุปกรณ์ (พนักงานแจ้งได้เฉพาะเครื่องที่ตนถือครอง) ระบุ `urgency` (`low/normal/high/critical`) ได้ ส่งเป็น JSON หรือเป็น `multipart/form-data` โดยใส่ข้อมูลเป็น JSON ในช่อง `data` และรูปในช่อง `photos` (JPG/PNG/WebP ไม่เกิน 3 รูป รูปละไม่เกิน 5 MB) |
 | `PATCH` | `/api/repairs/:id` | `repair.manage` | คัดแยกประเภท (`in_house`/`external`), เลือกร้านซ่อม, อัปเดตสถานะ/ผลซ่อม/ค่าซ่อม |
 | `GET/POST/PATCH` | `/api/repairs/vendors` | `repair.manage\|setting.manage` | จัดการร้านค้า/บริษัทรับซ่อมภายนอก |
 | `GET` | `/api/repairs/technicians` | `repair.manage` | รายชื่อเจ้าหน้าที่ IT ผู้ดำเนินการซ่อม |
@@ -97,7 +99,7 @@ Base URL: `/api`
 | Method | Path | สิทธิ์ | รายละเอียด |
 |---|---|---|---|
 | `GET` | `/api/dashboard` | `dashboard.view` | ข้อมูลภาพรวมตามบทบาทของผู้ใช้ |
-| `GET` | `/api/reports/:type` | `report.view` | รายงาน `assets`, `borrows`, `requisitions`, `repairs` รองรับ `format=json\|xlsx\|pdf` ส่วน `depreciation` (ค่าเสื่อมราคา ณ `dateTo`) และ `expenses` (ประวัติค่าใช้จ่าย) ต้องมีสิทธิ์ `report.finance` ด้วย |
+| `GET` | `/api/reports/:type` | `report.view` | รายงาน `assets`, `borrows`, `requisitions`, `repairs` รองรับ `format=json\|xlsx\|pdf` ส่วน `depreciation` (ค่าเสื่อมราคา ณ `dateTo`) และ `expenses` (ประวัติค่าใช้จ่าย) ต้องมีสิทธิ์ `report.finance` ด้วย และ `demand` (ความต้องการอุปกรณ์) ต้องมี `asset.read`, `borrow.read_all`, `requisition.read_all`, `consumable.read` ครบ |
 | `GET/PUT` | `/api/settings` | `setting.manage` | อ่าน/บันทึกชื่อบริษัทและเกณฑ์วันแจ้งเตือนหมดประกัน/ครบอายุการใช้งาน |
 | `GET` | `/api/settings/audit-logs` | `setting.manage` | ตรวจสอบ Audit Logs ของระบบ |
 

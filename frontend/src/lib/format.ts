@@ -49,6 +49,20 @@ export const REPAIR_STATUS_LABEL: Record<string, string> = {
   unrepairable: 'ซ่อมไม่ได้',
 };
 
+export const REPAIR_URGENCY_LABEL: Record<string, string> = {
+  low: 'ไม่เร่งด่วน',
+  normal: 'ปกติ',
+  high: 'ด่วน',
+  critical: 'ด่วนมาก',
+};
+
+export const REPAIR_URGENCY_TONE: Record<string, 'slate' | 'blue' | 'amber' | 'red'> = {
+  low: 'slate',
+  normal: 'blue',
+  high: 'amber',
+  critical: 'red',
+};
+
 export const REPAIR_TYPE_LABEL: Record<string, string> = {
   in_house: 'ซ่อมภายใน (In-house)',
   external: 'ส่งซ่อมภายนอก (External)',

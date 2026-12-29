@@ -157,5 +157,54 @@ describe('Repair & Maintenance Flow (real MySQL)', () => {
     expect(a2After.body.asset.status).toBe('repairing'); // not auto-retired!
     expect(a2After.body.asset.hasUnrepairableRecord).toBe(true);
   });
+
+  it('stores urgency and photos, checks the real file type, and shows photos only to people allowed to see the repair', async () => {
+    const newAsset = async (code: string) =>
+      (await request(app).post('/api/assets').set(bearer('admin')).send({ assetCode: code, name: code, categoryId: catId })).body.id as number;
+    const [a, b] = [await newAsset('ITRP-PH-01'), await newAsset('ITRP-PH-02')];
+    await request(app).post(`/api/assets/${a}/assign`).set(bearer('it_support')).send({ employeeId: emp1Id });
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+    const jpg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(200, 7)]);
+    const send = (role: string, data: object, files: Buffer[]) => {
+      const r = request(app).post('/api/repairs').set(bearer(role)).field('data', JSON.stringify(data));
+      files.forEach((f, i) => r.attach('photos', f, `p${i}.png`));
+      return r;
+    };
+    const count = async () => Number((await db('repair_requests').where({ asset_id: a }).count({ c: '*' }).first())!.c);
+
+    // Refused files leave no repair behind
+    expect((await send('employee', { assetId: a, symptom: 'ITRP_x' }, [png, Buffer.from('<script>alert(1)</script>')])).status).toBe(400);
+    expect((await send('employee', { assetId: a, symptom: 'ITRP_x' }, [png, png, png, png])).status).toBe(400);
+    expect((await send('employee', { assetId: a, symptom: 'ITRP_x' }, [Buffer.concat([png, Buffer.alloc(5 * 1024 * 1024)])])).status).toBe(400);
+    expect((await send('employee', { assetId: a, symptom: 'ITRP_x', urgency: 'whatever' }, [])).status).toBe(400);
+    expect((await request(app).post('/api/repairs').set(bearer('employee')).field('data', 'not json')).status).toBe(400);
+    expect(await count()).toBe(0);
+
+    const made = await send('employee', { assetId: a, symptom: 'ITRP_จอแตก', urgency: 'critical' }, [png, jpg]);
+    expect(made.status).toBe(201);
+    expect(made.body.repair).toMatchObject({ urgency: 'critical', photoCount: 2 });
+    expect(made.body.photoIds).toHaveLength(2);
+    const id = made.body.repair.id;
+    const photo = (role: string, repairId: number, i: number) => request(app).get(`/api/repairs/${repairId}/photos/${made.body.photoIds[i]}`).set(bearer(role));
+    const got = await photo('employee', id, 0);
+    expect(got.headers['content-type']).toBe('image/png');
+    expect(Buffer.compare(got.body, png)).toBe(0);
+    expect((await photo('it_support', id, 1)).headers['content-type']).toBe('image/jpeg');
+    expect((await request(app).get(`/api/repairs/${id}/photos/${made.body.photoIds[0]}`)).status).toBe(401);
+
+    // Another person's repair, sent as plain JSON without urgency: still works, and its photos are closed to this employee
+    const other = await request(app).post('/api/repairs').set(bearer('it_support')).send({ assetId: b, reportedByEmployeeId: emp2Id, symptom: 'ITRP_อื่น' });
+    expect(other.body).toMatchObject({ repair: { urgency: 'normal', photoCount: 0 }, photoIds: [] });
+    expect((await photo('it_support', other.body.repair.id, 0)).status).toBe(404);
+    await db('repair_requests').where({ id }).update({ reported_by_employee_id: emp2Id });
+    expect((await photo('employee', id, 0)).status).toBe(403);
+
+    // IT can correct the urgency; leaving it out keeps it
+    const patch = (body: object) => request(app).patch(`/api/repairs/${id}`).set(bearer('it_support')).send({ status: 'in_progress', ...body });
+    expect((await patch({ urgency: 'high' })).body.repair.urgency).toBe('high');
+    expect((await patch({})).body.repair.urgency).toBe('high');
+    const list = await request(app).get('/api/repairs?urgency=high&search=ITRP-PH').set(bearer('it_support'));
+    expect(list.body.items.map((r: any) => r.id)).toEqual([id]);
+  });
 });
 
