@@ -14,7 +14,7 @@ import {
 import { TableState } from '../components/ui';
 import { CategoryOption } from './AssetsPage';
 
-type ReportTab = 'assets' | 'borrows' | 'requisitions' | 'repairs';
+type ReportTab = 'assets' | 'borrows' | 'requisitions' | 'repairs' | 'depreciation' | 'expenses';
 
 interface ReportPreview {
   title: string;
@@ -34,6 +34,8 @@ export default function ReportsPage() {
     { key: 'borrows', label: 'รายงานการยืม–คืน', show: can('borrow.read_all') },
     { key: 'requisitions', label: 'รายงานการเบิกวัสดุ', show: can('requisition.read_all') },
     { key: 'repairs', label: 'รายงานการซ่อม', show: can('repair.read_all') },
+    { key: 'depreciation', label: 'ค่าเสื่อมราคา', show: can('report.finance') },
+    { key: 'expenses', label: 'ประวัติค่าใช้จ่าย IT', show: can('report.finance') },
   ];
   const tabs = availableTabs.filter((t) => t.show);
 
@@ -45,13 +47,17 @@ export default function ReportsPage() {
   const [repairType, setRepairType] = useState('');
   const [exportBusy, setExportBusy] = useState<'xlsx' | 'pdf' | null>(null);
 
+  const isDepreciation = type === 'depreciation';
+  const isFinance = isDepreciation || type === 'expenses';
+  const hasCategoryFilter = type === 'assets' || isFinance;
+
   const cats = useFetch(() => (can('asset.read') ? api<{ items: CategoryOption[] }>('/assets/categories') : Promise.resolve({ items: [] })), []);
 
   function buildQueryString(format: 'json' | 'xlsx' | 'pdf') {
     const p = new URLSearchParams({ format });
-    if (dateFrom) p.set('dateFrom', dateFrom);
+    if (dateFrom && !isDepreciation) p.set('dateFrom', dateFrom);
     if (dateTo) p.set('dateTo', dateTo);
-    if (type === 'assets' && categoryId) p.set('categoryId', categoryId);
+    if (hasCategoryFilter && categoryId) p.set('categoryId', categoryId);
     if (status) p.set('status', status);
     if (type === 'repairs' && repairType) p.set('repairType', repairType);
     return p.toString();
@@ -124,15 +130,17 @@ export default function ReportsPage() {
 
       {/* Filters */}
       <div className="flex flex-wrap items-end gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+        {!isDepreciation && (
+          <label className="text-xs font-medium text-slate-600">
+            ตั้งแต่วันที่
+            <input type="date" className="input mt-1" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} />
+          </label>
+        )}
         <label className="text-xs font-medium text-slate-600">
-          ตั้งแต่วันที่
-          <input type="date" className="input mt-1" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} />
-        </label>
-        <label className="text-xs font-medium text-slate-600">
-          ถึงวันที่
+          {isDepreciation ? 'คำนวณ ณ วันที่ (ว่าง = วันนี้)' : 'ถึงวันที่'}
           <input type="date" className="input mt-1" value={dateTo} onChange={(e) => setDateTo(e.target.value)} />
         </label>
-        {type === 'assets' && (
+        {hasCategoryFilter && (
           <label className="text-xs font-medium text-slate-600">
             ประเภททรัพย์สิน
             <select className="input mt-1 min-w-[11rem]" value={categoryId} onChange={(e) => setCategoryId(e.target.value)}>
@@ -141,13 +149,15 @@ export default function ReportsPage() {
             </select>
           </label>
         )}
-        <label className="text-xs font-medium text-slate-600">
-          สถานะ
-          <select className="input mt-1 min-w-[11rem]" value={status} onChange={(e) => setStatus(e.target.value)}>
-            <option value="">ทุกสถานะ</option>
-            {Object.entries(statusOptions).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-          </select>
-        </label>
+        {!isFinance && (
+          <label className="text-xs font-medium text-slate-600">
+            สถานะ
+            <select className="input mt-1 min-w-[11rem]" value={status} onChange={(e) => setStatus(e.target.value)}>
+              <option value="">ทุกสถานะ</option>
+              {Object.entries(statusOptions).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+            </select>
+          </label>
+        )}
         {type === 'repairs' && (
           <label className="text-xs font-medium text-slate-600">
             ประเภทการซ่อม
@@ -157,7 +167,7 @@ export default function ReportsPage() {
             </select>
           </label>
         )}
-        {(dateFrom || dateTo || categoryId || status || repairType) && (
+        {((dateFrom && !isDepreciation) || dateTo || categoryId || status || repairType) && (
           <button
             type="button"
             className="btn-secondary text-xs"

@@ -97,7 +97,7 @@ Base URL: `/api`
 | Method | Path | สิทธิ์ | รายละเอียด |
 |---|---|---|---|
 | `GET` | `/api/dashboard` | `dashboard.view` | ข้อมูลภาพรวมตามบทบาทของผู้ใช้ |
-| `GET` | `/api/reports/:type` | `report.view` | รายงาน `assets`, `borrows`, `requisitions`, `repairs` รองรับ `format=json\|xlsx\|pdf` |
+| `GET` | `/api/reports/:type` | `report.view` | รายงาน `assets`, `borrows`, `requisitions`, `repairs` รองรับ `format=json\|xlsx\|pdf` ส่วน `depreciation` (ค่าเสื่อมราคา ณ `dateTo`) และ `expenses` (ประวัติค่าใช้จ่าย) ต้องมีสิทธิ์ `report.finance` ด้วย |
 | `GET/PUT` | `/api/settings` | `setting.manage` | อ่าน/บันทึกชื่อบริษัทและเกณฑ์วันแจ้งเตือนหมดประกัน/ครบอายุการใช้งาน |
 | `GET` | `/api/settings/audit-logs` | `setting.manage` | ตรวจสอบ Audit Logs ของระบบ |
 

@@ -25,6 +25,7 @@ async function cleanup() {
       await db('repair_records').whereIn('repair_request_id', reps).del();
       await db('repair_requests').whereIn('id', reps).del();
     }
+    await db('asset_disposals').whereIn('asset_id', assets).del();
     await db('asset_status_history').whereIn('asset_id', assets).del();
     await db('asset_assignments').whereIn('asset_id', assets).del();
     await db('assets').whereIn('id', assets).del();
@@ -146,6 +147,66 @@ describe('Dashboard, Reports (Excel & PDF) and Settings RBAC (real MySQL)', () =
     expect(pdfRes.status).toBe(200);
     expect(pdfRes.headers['content-type']).toMatch(/application\/pdf/);
     expect((pdfRes.body as Buffer).subarray(0, 5).toString('ascii')).toBe('%PDF-');
+  });
+
+  const report = (role: string, path: string) => request(app).get(`/api/reports/${path}`).set(bearer(role));
+  const summaryOf = (body: any) => Object.fromEntries(body.summary.map((s: any) => [s.label, s.value]));
+
+  it('depreciates assets in a straight line, by day, down to 1 baht', async () => {
+    // 1,097 baht over 36 months from 2023-01-01 = 1,096 days (2024 is a leap year), so exactly 1 baht a day.
+    const [id] = await db('assets').insert({
+      asset_code: 'ITAN-DEP', name: 'ทดสอบค่าเสื่อม', category_id: catId, status: 'available',
+      purchase_date: '2023-01-01', purchase_price: 1097, useful_life_months: 36,
+    });
+    const [incomplete] = await db('assets').insert({ asset_code: 'ITAN-NOPRICE', name: 'ไม่มีราคา', category_id: catId, status: 'available' });
+    const at = async (date: string) => {
+      const res = await report('finance', `depreciation?categoryId=${catId}&dateTo=${date}`);
+      expect(res.status).toBe(200);
+      return { body: res.body, row: res.body.rows.find((r: any) => r.assetCode === 'ITAN-DEP') };
+    };
+
+    expect((await at('2022-12-31')).row).toBeUndefined(); // not bought yet
+    expect((await at('2023-01-01')).row).toMatchObject({ accumulated: '0.00', bookValue: '1,097.00' });
+    expect((await at('2023-12-31')).row).toMatchObject({ thisYear: '364.00', accumulated: '364.00', bookValue: '733.00' });
+    const y2024 = await at('2024-12-31');
+    expect(y2024.row).toMatchObject({ thisYear: '366.00', accumulated: '730.00', bookValue: '367.00' });
+    expect(y2024.body.rows.find((r: any) => r.assetCode === 'ITAN-NOPRICE')).toMatchObject({ price: '-', bookValue: '-' });
+    expect(summaryOf(y2024.body)['ราคาซื้อรวม']).toBe('1,097.00 บาท');
+    expect((await at('2030-06-30')).row).toMatchObject({ thisYear: '0.00', accumulated: '1,096.00', bookValue: '1.00' });
+
+    const admin = await db('users').where({ username: 'itan_admin' }).first();
+    await db('asset_disposals').insert({ asset_id: id, disposal_date: '2025-01-10', reason: 'end_of_life', condition_note: 'ทดสอบ', approved_by: admin.id });
+    expect((await at('2025-01-09')).row).toBeDefined();
+    expect((await at('2025-01-10')).row).toBeUndefined(); // off the books
+    await db('asset_disposals').where({ asset_id: id }).del();
+    await db('assets').whereIn('id', [id, incomplete]).del();
+  });
+
+  it('lists purchase and repair spending with totals per year', async () => {
+    await db('repair_requests').insert({
+      repair_no: 'ITAN-REP-1', asset_id: assetId, reported_by_employee_id: empId, symptom: 'ทดสอบ', status: 'completed',
+      reported_at: '2025-12-20 03:00:00', completed_at: '2025-12-31 18:00:00', cost: 1500.5, // 1 Jan 2026 in Thailand
+    });
+    const all = await report('finance', `expenses?categoryId=${catId}`);
+    expect(all.status).toBe(200);
+    expect(all.body.rows.map((r: any) => [r.date, r.kind, r.amount])).toEqual([
+      ['2026-01-01', 'ซ่อมบำรุง', '1,500.50'],
+      ['2025-06-01', 'ซื้อทรัพย์สิน', '32,500.00'],
+    ]);
+    expect(summaryOf(all.body)).toMatchObject({
+      'ค่าซื้อทรัพย์สิน': '32,500.00 บาท', 'ค่าซ่อมบำรุง': '1,500.50 บาท', 'ค่าใช้จ่ายรวม': '34,000.50 บาท',
+      'รวมปี 2026': '1,500.50 บาท', 'รวมปี 2025': '32,500.00 บาท',
+    });
+    const y2025 = await report('finance', `expenses?categoryId=${catId}&dateFrom=2025-01-01&dateTo=2025-12-31`);
+    expect(y2025.body.rows).toHaveLength(1);
+    expect(summaryOf(y2025.body)['ค่าใช้จ่ายรวม']).toBe('32,500.00 บาท');
+  });
+
+  it('allows the finance reports only for Admin and Finance, in every format', async () => {
+    for (const type of ['depreciation', 'expenses']) {
+      for (const role of ['it_support', 'purchasing', 'employee']) expect((await report(role, type)).status).toBe(403);
+      for (const format of ['json', 'xlsx', 'pdf']) expect((await report('admin', `${type}?format=${format}`)).status).toBe(200);
+    }
   });
 
   it('restricts system settings and audit logs strictly to Admin', async () => {

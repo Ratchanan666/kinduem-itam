@@ -8,12 +8,13 @@ import { db } from '../db/knex';
 import { PERMISSIONS as P } from '../config/permissions';
 import { badRequest, forbidden } from '../utils/errors';
 import { getAlertThresholds } from './asset.service';
-import { optionalDate, tzOffset, utcToLocal } from '../utils/date';
+import { optionalDate, todayIso, tzOffset, utcToLocal } from '../utils/date';
+import { SALVAGE_VALUE, straightLine } from '../utils/depreciation';
 
 /** SQL expression: the local calendar date of a UTC datetime column. */
 const localDate = (column: string) => `DATE(CONVERT_TZ(${column}, '+00:00', '${tzOffset()}'))`;
 
-export const REPORT_TYPES = ['assets', 'borrows', 'requisitions', 'repairs'] as const;
+export const REPORT_TYPES = ['assets', 'borrows', 'requisitions', 'repairs', 'depreciation', 'expenses'] as const;
 export type ReportType = (typeof REPORT_TYPES)[number];
 
 export const reportQuerySchema = z.object({
@@ -346,6 +347,157 @@ export async function buildReport(req: Request, type: ReportType, q: z.infer<typ
     if (showRepairCost) summary.push({ label: 'ค่าใช้จ่ายในการซ่อมรวม', value: `${fmtMoney(totalCost)} บาท` });
 
     return { title: 'รายงานประวัติและค่าใช้จ่ายการซ่อมบำรุง', companyName: thresholds.companyName, filterText, columns, rows, summary };
+  }
+
+  if (type === 'depreciation') {
+    if (!perms.has(P.REPORT_FINANCE)) throw forbidden('บทบาทของคุณไม่มีสิทธิ์ดูรายงานการเงิน');
+    const asOf = q.dateTo ?? todayIso();
+    const qb = db('assets as a')
+      .join('asset_categories as c', 'c.id', 'a.category_id')
+      .leftJoin('asset_disposals as ad', 'ad.asset_id', 'a.id')
+      // On the books at that date: already bought and not disposed of yet.
+      .where((b) => b.whereNull('a.purchase_date').orWhere('a.purchase_date', '<=', asOf))
+      .where((b) => b.whereNull('ad.disposal_date').orWhere('ad.disposal_date', '>', asOf));
+    if (q.categoryId) qb.where('a.category_id', q.categoryId);
+
+    const data = await qb
+      .orderBy('a.asset_code')
+      .select(
+        'a.asset_code as assetCode',
+        'a.name',
+        'c.name as categoryName',
+        'a.purchase_date as purchaseDate',
+        'a.purchase_price as price',
+        'a.useful_life_months as usefulLifeMonths',
+        db.raw('DATE_ADD(a.purchase_date, INTERVAL a.useful_life_months MONTH) as endOfLifeDate')
+      );
+
+    const total = { price: 0, thisYear: 0, accumulated: 0, bookValue: 0 };
+    let incomplete = 0;
+    const rows = data.map((r: any) => {
+      const row: Record<string, string | number> = {
+        assetCode: r.assetCode,
+        name: r.name,
+        categoryName: r.categoryName,
+        purchaseDate: r.purchaseDate ?? '-',
+        usefulLifeMonths: r.usefulLifeMonths ?? '-',
+        price: fmtMoney(r.price),
+        thisYear: '-',
+        accumulated: '-',
+        bookValue: '-',
+      };
+      if (r.price == null || !r.purchaseDate || !r.usefulLifeMonths) {
+        incomplete++;
+        return row;
+      }
+      const price = Number(r.price);
+      const dep = straightLine({ price, purchaseDate: r.purchaseDate, endOfLifeDate: r.endOfLifeDate, asOf });
+      total.price += price;
+      total.thisYear += dep.thisYear;
+      total.accumulated += dep.accumulated;
+      total.bookValue += dep.bookValue;
+      return { ...row, thisYear: fmtMoney(dep.thisYear), accumulated: fmtMoney(dep.accumulated), bookValue: fmtMoney(dep.bookValue) };
+    });
+
+    return {
+      title: 'รายงานค่าเสื่อมราคาทรัพย์สิน IT',
+      companyName: thresholds.companyName,
+      filterText: `ณ วันที่ ${asOf} | วิธีเส้นตรง คิดตามจำนวนวัน คงมูลค่าซาก ${SALVAGE_VALUE} บาท`,
+      columns: [
+        { key: 'assetCode', header: 'รหัสทรัพย์สิน', width: 15 },
+        { key: 'name', header: 'ชื่อทรัพย์สิน', width: 26 },
+        { key: 'categoryName', header: 'ประเภท', width: 15 },
+        { key: 'purchaseDate', header: 'วันที่ซื้อ', width: 13 },
+        { key: 'usefulLifeMonths', header: 'อายุ (เดือน)', width: 12, align: 'right' },
+        { key: 'price', header: 'ราคาซื้อ (บาท)', width: 16, align: 'right' },
+        { key: 'thisYear', header: `ค่าเสื่อมปี ${asOf.slice(0, 4)} (บาท)`, width: 16, align: 'right' },
+        { key: 'accumulated', header: 'ค่าเสื่อมสะสม (บาท)', width: 16, align: 'right' },
+        { key: 'bookValue', header: 'มูลค่าคงเหลือ (บาท)', width: 16, align: 'right' },
+      ],
+      rows,
+      summary: [
+        { label: 'จำนวนทรัพย์สิน', value: `${rows.length} รายการ` },
+        { label: 'ราคาซื้อรวม', value: `${fmtMoney(total.price)} บาท` },
+        { label: `ค่าเสื่อมปี ${asOf.slice(0, 4)} รวม`, value: `${fmtMoney(total.thisYear)} บาท` },
+        { label: 'ค่าเสื่อมสะสมรวม', value: `${fmtMoney(total.accumulated)} บาท` },
+        { label: 'มูลค่าคงเหลือรวม', value: `${fmtMoney(total.bookValue)} บาท` },
+        ...(incomplete ? [{ label: 'คำนวณไม่ได้และไม่รวมในยอด (ขาดราคา วันที่ซื้อ หรืออายุใช้งาน)', value: `${incomplete} รายการ` }] : []),
+      ],
+    };
+  }
+
+  if (type === 'expenses') {
+    if (!perms.has(P.REPORT_FINANCE)) throw forbidden('บทบาทของคุณไม่มีสิทธิ์ดูรายงานการเงิน');
+    const purchases = db('assets as a').join('asset_categories as c', 'c.id', 'a.category_id').where('a.purchase_price', '>', 0);
+    // A repair is dated when it was finished, or when it was reported while still open.
+    const repairDate = localDate('COALESCE(r.completed_at, r.reported_at)');
+    const repairs = db('repair_requests as r')
+      .join('assets as a', 'a.id', 'r.asset_id')
+      .join('asset_categories as c', 'c.id', 'a.category_id')
+      .leftJoin('vendors as v', 'v.id', 'r.vendor_id')
+      .where('r.cost', '>', 0);
+    if (q.categoryId) {
+      purchases.where('a.category_id', q.categoryId);
+      repairs.where('a.category_id', q.categoryId);
+    }
+
+    const [bought, repaired] = await Promise.all([
+      purchases.select('a.purchase_date as date', 'a.asset_code as assetCode', 'a.name', 'c.name as categoryName', 'a.purchase_price as amount'),
+      repairs.select(
+        db.raw(`${repairDate} as date`),
+        'a.asset_code as assetCode',
+        'a.name',
+        'c.name as categoryName',
+        'r.repair_no as repairNo',
+        'v.name as vendorName',
+        'r.cost as amount'
+      ),
+    ]);
+
+    const filtered = !!(q.dateFrom || q.dateTo);
+    const undated = bought.filter((r: any) => !r.date).length;
+    const inRange = (r: any) => (r.date ? (!q.dateFrom || r.date >= q.dateFrom) && (!q.dateTo || r.date <= q.dateTo) : !filtered);
+    const entries = [
+      ...bought.map((r: any) => ({ ...r, kind: 'ซื้อทรัพย์สิน', detail: '-' })),
+      ...repaired.map((r: any) => ({ ...r, kind: 'ซ่อมบำรุง', detail: [r.repairNo, r.vendorName].filter(Boolean).join(' / ') })),
+    ]
+      .filter(inRange)
+      .sort((x, y) => (y.date ?? '').localeCompare(x.date ?? '') || x.assetCode.localeCompare(y.assetCode));
+
+    const sum = (list: any[]) => list.reduce((acc, r) => acc + Number(r.amount), 0);
+    const years = [...new Set(entries.filter((r) => r.date).map((r) => String(r.date).slice(0, 4)))].sort().reverse();
+    const baht = (n: number) => `${fmtMoney(n)} บาท`;
+
+    return {
+      title: 'รายงานประวัติค่าใช้จ่าย IT',
+      companyName: thresholds.companyName,
+      filterText,
+      columns: [
+        { key: 'date', header: 'วันที่', width: 13 },
+        { key: 'kind', header: 'ประเภทค่าใช้จ่าย', width: 16 },
+        { key: 'assetCode', header: 'รหัสทรัพย์สิน', width: 16 },
+        { key: 'name', header: 'ชื่อทรัพย์สิน', width: 28 },
+        { key: 'categoryName', header: 'ประเภททรัพย์สิน', width: 16 },
+        { key: 'detail', header: 'เลขที่ซ่อม / ร้านซ่อม', width: 24 },
+        { key: 'amount', header: 'จำนวนเงิน (บาท)', width: 16, align: 'right' },
+      ],
+      rows: entries.map((r) => ({
+        date: r.date ?? '-',
+        kind: r.kind,
+        assetCode: r.assetCode,
+        name: r.name,
+        categoryName: r.categoryName,
+        detail: r.detail,
+        amount: fmtMoney(r.amount),
+      })),
+      summary: [
+        { label: 'ค่าซื้อทรัพย์สิน', value: baht(sum(entries.filter((r) => r.kind === 'ซื้อทรัพย์สิน'))) },
+        { label: 'ค่าซ่อมบำรุง', value: baht(sum(entries.filter((r) => r.kind === 'ซ่อมบำรุง'))) },
+        { label: 'ค่าใช้จ่ายรวม', value: baht(sum(entries)) },
+        ...years.map((y) => ({ label: `รวมปี ${y}`, value: baht(sum(entries.filter((r) => r.date?.startsWith(y)))) })),
+        ...(undated ? [{ label: filtered ? 'ไม่นับเพราะไม่ระบุวันที่ซื้อ' : 'ไม่ระบุวันที่ซื้อ (รวมในยอดรวม)', value: `${undated} รายการ` }] : []),
+      ],
+    };
   }
 
   throw badRequest('ไม่พบประเภทรายงานที่ระบุ');
