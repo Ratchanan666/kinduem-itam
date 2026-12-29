@@ -209,6 +209,67 @@ describe('Dashboard, Reports (Excel & PDF) and Settings RBAC (real MySQL)', () =
     }
   });
 
+  it('summarises equipment demand and what to buy for Purchasing', async () => {
+    const mine = async (query = '') => {
+      const res = await report('purchasing', `demand${query}`);
+      expect(res.status).toBe(200);
+      expect(JSON.stringify(res.body)).not.toMatch(/price|32,500/i);
+      return {
+        asset: res.body.rows.find((r: any) => r.name === 'ITAN Analytics Cat'),
+        ink: res.body.rows.find((r: any) => r.name.startsWith('ITAN-INK')),
+      };
+    };
+    const asset = (code: string, extra: object) => ({ asset_code: code, name: code, category_id: catId, status: 'available', ...extra });
+    const codes = ['ITAN-D1', 'ITAN-D2', 'ITAN-D3', 'ITAN-D4'];
+    // The shared asset (bought 2025-06, 19 months) is near or past its end of life: 1. Then lost: 1, unrepairable: 1, new: 0, retired: not counted.
+    await db('assets').insert([
+      asset(codes[0], { status: 'lost', purchase_date: '2015-01-01', useful_life_months: 12 }), // two reasons, counted once
+      asset(codes[1], { status: 'repairing' }),
+      asset(codes[2], {}),
+      asset(codes[3], { status: 'retired' }),
+    ]);
+    const id = async (code: string) => (await db('assets').where({ asset_code: code }).first()).id;
+    await db('repair_requests').insert({
+      repair_no: 'ITAN-REP-2', asset_id: await id(codes[1]), reported_by_employee_id: empId, symptom: 'ทดสอบ', status: 'unrepairable', reported_at: '2026-01-05 03:00:00',
+    });
+    const borrow = async (no: string, status: string, created: string) => {
+      const [b] = await db('borrow_requests').insert({ request_no: no, employee_id: empId, reason: 'x', needed_date: '2026-01-10', status, created_at: created });
+      await db('borrow_items').insert({ borrow_request_id: b, asset_id: await id(codes[2]) });
+      return b;
+    };
+    const borrows = [
+      await borrow('ITAN-B1', 'pending', '2026-01-05 03:00:00'),
+      await borrow('ITAN-B2', 'rejected', '2025-02-05 03:00:00'),
+      await borrow('ITAN-B3', 'cancelled', '2026-01-05 03:00:00'),
+    ];
+    const [ink] = await db('consumables').insert({ code: 'ITAN-INK', name: 'หมึก', unit: 'ตลับ', quantity_on_hand: 10, reorder_level: 5 });
+    const requisitions: number[] = [];
+    try {
+      expect((await mine()).ink).toMatchObject({ total: 10, requested: 0, waiting: 0, buy: 0, reason: '-' });
+      for (const [no, status, qty] of [['ITAN-R1', 'pending', 4], ['ITAN-R2', 'approved', 3], ['ITAN-R3', 'issued', 2], ['ITAN-R4', 'cancelled', 50]] as const) {
+        const [r] = await db('requisition_requests').insert({ request_no: no, employee_id: empId, reason: 'x', status, created_at: '2026-01-05 03:00:00' });
+        requisitions.push(r);
+        await db('requisition_items').insert({ requisition_request_id: r, consumable_id: ink, quantity_requested: qty });
+      }
+      const all = await mine();
+      expect(all.asset).toMatchObject({ total: 3, ready: 1, requested: 2, waiting: 1, buy: 3, reason: 'สูญหาย 1, ซ่อมไม่ได้ 1, ครบ/ใกล้ครบอายุ 1' });
+      expect(all.ink).toMatchObject({ total: 10, requested: 9, waiting: 7, buy: 3 }); // 10 - 7 = 3 left; 3 more makes 6, above 5
+      const y2025 = await mine('?dateFrom=2025-01-01&dateTo=2025-12-31');
+      expect(y2025.asset).toMatchObject({ requested: 1, waiting: 1, buy: 3 });
+      expect(y2025.ink).toMatchObject({ requested: 0, waiting: 7, buy: 3 });
+    } finally {
+      await db('requisition_items').whereIn('requisition_request_id', requisitions).del();
+      await db('requisition_requests').whereIn('id', requisitions).del();
+      await db('consumables').where({ id: ink }).del();
+      await db('borrow_items').whereIn('borrow_request_id', borrows).del();
+      await db('borrow_requests').whereIn('id', borrows).del();
+      await db('repair_requests').where({ repair_no: 'ITAN-REP-2' }).del();
+      await db('assets').whereIn('asset_code', codes).del();
+    }
+    for (const role of ['finance', 'employee']) expect((await report(role, 'demand')).status).toBe(403);
+    for (const format of ['xlsx', 'pdf']) expect((await report('purchasing', `demand?format=${format}`)).status).toBe(200);
+  });
+
   it('restricts system settings and audit logs strictly to Admin', async () => {
     for (const r of ['it_support', 'employee', 'finance', 'purchasing'] as const) {
       expect((await request(app).get('/api/settings').set(bearer(r))).status).toBe(403);

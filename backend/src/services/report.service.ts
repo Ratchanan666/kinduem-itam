@@ -14,7 +14,7 @@ import { SALVAGE_VALUE, straightLine } from '../utils/depreciation';
 /** SQL expression: the local calendar date of a UTC datetime column. */
 const localDate = (column: string) => `DATE(CONVERT_TZ(${column}, '+00:00', '${tzOffset()}'))`;
 
-export const REPORT_TYPES = ['assets', 'borrows', 'requisitions', 'repairs', 'depreciation', 'expenses'] as const;
+export const REPORT_TYPES = ['assets', 'borrows', 'requisitions', 'repairs', 'depreciation', 'expenses', 'demand'] as const;
 export type ReportType = (typeof REPORT_TYPES)[number];
 
 export const reportQuerySchema = z.object({
@@ -496,6 +496,125 @@ export async function buildReport(req: Request, type: ReportType, q: z.infer<typ
         { label: 'ค่าใช้จ่ายรวม', value: baht(sum(entries)) },
         ...years.map((y) => ({ label: `รวมปี ${y}`, value: baht(sum(entries.filter((r) => r.date?.startsWith(y)))) })),
         ...(undated ? [{ label: filtered ? 'ไม่นับเพราะไม่ระบุวันที่ซื้อ' : 'ไม่ระบุวันที่ซื้อ (รวมในยอดรวม)', value: `${undated} รายการ` }] : []),
+      ],
+    };
+  }
+
+  if (type === 'demand') {
+    // Built from every borrow and requisition, so it needs the right to read all of them.
+    if (![P.ASSET_READ, P.BORROW_READ_ALL, P.REQUISITION_READ_ALL, P.CONSUMABLE_READ].every((p) => perms.has(p))) {
+      throw forbidden('บทบาทของคุณไม่มีสิทธิ์ดูรายงานความต้องการอุปกรณ์');
+    }
+    /** Units requested in the chosen period (without cancelled requests) and units still waiting today. */
+    const demandOf = (table: string, units: string, waiting: string[]) => {
+      const inPeriod = ["r.status <> 'cancelled'"];
+      const dates: string[] = [];
+      if (q.dateFrom) { inPeriod.push(`${localDate('r.created_at')} >= ?`); dates.push(q.dateFrom); }
+      if (q.dateTo) { inPeriod.push(`${localDate('r.created_at')} <= ?`); dates.push(q.dateTo); }
+      return db(`${table} as r`).select(
+        db.raw(`COALESCE(SUM(CASE WHEN ${inPeriod.join(' AND ')} THEN ${units} ELSE 0 END), 0) as requested`, dates),
+        db.raw(`COALESCE(SUM(CASE WHEN r.status IN (?) THEN ${units} ELSE 0 END), 0) as waiting`, [waiting])
+      );
+    };
+    const [assets, borrowed, consumables, requisitioned] = await Promise.all([
+      db('assets as a')
+        .join('asset_categories as c', 'c.id', 'a.category_id')
+        .whereNot('a.status', 'retired')
+        .select(
+          'c.id as categoryId',
+          'c.name as categoryName',
+          'a.status',
+          db.raw('DATE_ADD(a.purchase_date, INTERVAL a.useful_life_months MONTH) <= DATE_ADD(?, INTERVAL ? DAY) as nearEol', [todayIso(), thresholds.eolDays]),
+          db.raw("EXISTS(SELECT 1 FROM repair_requests rr WHERE rr.asset_id = a.id AND rr.status = 'unrepairable') as unrepairable")
+        ),
+      demandOf('borrow_requests', '1', ['pending', 'approved'])
+        .join('borrow_items as bi', 'bi.borrow_request_id', 'r.id')
+        .join('assets as a', 'a.id', 'bi.asset_id')
+        .join('asset_categories as c', 'c.id', 'a.category_id')
+        .groupBy('c.id', 'c.name')
+        .select('c.id as id', 'c.name as name'),
+      db('consumables').where({ is_active: true }).select('id', 'code', 'name', 'unit', 'quantity_on_hand as onHand', 'reorder_level as reorderLevel'),
+      demandOf('requisition_requests', 'ri.quantity_requested', ['pending', 'approved'])
+        .join('requisition_items as ri', 'ri.requisition_request_id', 'r.id')
+        .groupBy('ri.consumable_id')
+        .select('ri.consumable_id as id'),
+    ]);
+
+    const groups = new Map<number, { name: string; total: number; available: number; lost: number; unrepairable: number; nearEol: number }>();
+    const group = (id: number, name: string) => {
+      if (!groups.has(id)) groups.set(id, { name, total: 0, available: 0, lost: 0, unrepairable: 0, nearEol: 0 });
+      return groups.get(id)!;
+    };
+    for (const a of assets as any[]) {
+      const g = group(a.categoryId, a.categoryName);
+      if (a.status !== 'lost') g.total++;
+      if (a.status === 'available') g.available++;
+      // Each asset counts once, under its most pressing reason.
+      if (a.status === 'lost') g.lost++;
+      else if (a.unrepairable) g.unrepairable++;
+      else if (a.nearEol) g.nearEol++;
+    }
+    for (const b of borrowed as any[]) group(b.id, b.name);
+
+    const demandById = (list: any[]) => new Map<number, any>(list.map((d) => [d.id, d]));
+    const borrowDemand = demandById(borrowed);
+    const requisitionDemand = demandById(requisitioned);
+    const reasons = (parts: [string, number][]) => parts.filter(([, n]) => n > 0).map(([label, n]) => `${label} ${n}`).join(', ') || '-';
+
+    const equipmentRows = [...groups].map(([id, g]) => ({
+      kind: 'อุปกรณ์',
+      name: g.name,
+      unit: 'เครื่อง/ชิ้น',
+      total: g.total,
+      ready: g.available,
+      requested: Number(borrowDemand.get(id)?.requested ?? 0),
+      waiting: Number(borrowDemand.get(id)?.waiting ?? 0),
+      buy: g.lost + g.unrepairable + g.nearEol,
+      reason: reasons([['สูญหาย', g.lost], ['ซ่อมไม่ได้', g.unrepairable], ['ครบ/ใกล้ครบอายุ', g.nearEol]]),
+    }));
+    const consumableRows = (consumables as any[]).map((c) => {
+      const onHand = Number(c.onHand);
+      const waiting = Number(requisitionDemand.get(c.id)?.waiting ?? 0);
+      const left = onHand - waiting;
+      const low = left <= Number(c.reorderLevel);
+      return {
+        kind: 'วัสดุ',
+        name: `${c.code} - ${c.name}`,
+        unit: c.unit,
+        total: onHand,
+        ready: onHand,
+        requested: Number(requisitionDemand.get(c.id)?.requested ?? 0),
+        waiting,
+        buy: low ? Number(c.reorderLevel) - left + 1 : 0, // smallest purchase that lifts stock above the reorder level
+        reason: low ? `หักที่รอจ่ายแล้วเหลือ ${left} (จุดเตือน ${c.reorderLevel})` : '-',
+      };
+    });
+    const mostNeededFirst = (x: { buy: number; requested: number; name: string }, y: { buy: number; requested: number; name: string }) =>
+      y.buy - x.buy || y.requested - x.requested || x.name.localeCompare(y.name, 'th');
+    equipmentRows.sort(mostNeededFirst);
+    consumableRows.sort(mostNeededFirst);
+
+    return {
+      title: 'รายงานภาพรวมความต้องการอุปกรณ์ IT',
+      companyName: thresholds.companyName,
+      filterText: `คำขอ: ${filterText} | จำนวนคงเหลือและที่ควรซื้อ: ณ ${todayIso()} (นับที่ใกล้ครบอายุภายใน ${thresholds.eolDays} วัน)`,
+      columns: [
+        { key: 'kind', header: 'กลุ่ม', width: 10 },
+        { key: 'name', header: 'ประเภทอุปกรณ์ / วัสดุ', width: 30 },
+        { key: 'unit', header: 'หน่วย', width: 12 },
+        { key: 'total', header: 'มีอยู่', width: 10, align: 'right' },
+        { key: 'ready', header: 'พร้อมใช้', width: 10, align: 'right' },
+        { key: 'requested', header: 'จำนวนที่ขอ', width: 12, align: 'right' },
+        { key: 'waiting', header: 'รอส่งมอบ/จ่าย', width: 14, align: 'right' },
+        { key: 'buy', header: 'ควรซื้ออย่างน้อย', width: 15, align: 'right' },
+        { key: 'reason', header: 'เหตุผล', width: 34 },
+      ],
+      rows: [...equipmentRows, ...consumableRows],
+      summary: [
+        { label: 'อุปกรณ์ที่ควรซื้อทดแทน', value: `${equipmentRows.reduce((n, r) => n + r.buy, 0)} เครื่อง/ชิ้น` },
+        { label: 'วัสดุที่ควรซื้อเพิ่ม', value: `${consumableRows.filter((r) => r.buy > 0).length} รายการ` },
+        { label: 'อุปกรณ์ที่ถูกขอยืม', value: `${equipmentRows.reduce((n, r) => n + r.requested, 0)} เครื่อง/ชิ้น` },
+        { label: 'วัสดุที่ถูกขอเบิก', value: `${consumableRows.filter((r) => r.requested > 0).length} รายการ` },
       ],
     };
   }

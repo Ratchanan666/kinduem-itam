@@ -14,7 +14,7 @@ import {
 import { TableState } from '../components/ui';
 import { CategoryOption } from './AssetsPage';
 
-type ReportTab = 'assets' | 'borrows' | 'requisitions' | 'repairs' | 'depreciation' | 'expenses';
+type ReportTab = 'assets' | 'borrows' | 'requisitions' | 'repairs' | 'depreciation' | 'expenses' | 'demand';
 
 interface ReportPreview {
   title: string;
@@ -34,6 +34,7 @@ export default function ReportsPage() {
     { key: 'borrows', label: 'รายงานการยืม–คืน', show: can('borrow.read_all') },
     { key: 'requisitions', label: 'รายงานการเบิกวัสดุ', show: can('requisition.read_all') },
     { key: 'repairs', label: 'รายงานการซ่อม', show: can('repair.read_all') },
+    { key: 'demand', label: 'ความต้องการอุปกรณ์', show: ['asset.read', 'borrow.read_all', 'requisition.read_all', 'consumable.read'].every(can) },
     { key: 'depreciation', label: 'ค่าเสื่อมราคา', show: can('report.finance') },
     { key: 'expenses', label: 'ประวัติค่าใช้จ่าย IT', show: can('report.finance') },
   ];
@@ -49,6 +50,7 @@ export default function ReportsPage() {
 
   const isDepreciation = type === 'depreciation';
   const isFinance = isDepreciation || type === 'expenses';
+  const hasStatusFilter = !isFinance && type !== 'demand';
   const hasCategoryFilter = type === 'assets' || isFinance;
 
   const cats = useFetch(() => (can('asset.read') ? api<{ items: CategoryOption[] }>('/assets/categories') : Promise.resolve({ items: [] })), []);
@@ -149,7 +151,7 @@ export default function ReportsPage() {
             </select>
           </label>
         )}
-        {!isFinance && (
+        {hasStatusFilter && (
           <label className="text-xs font-medium text-slate-600">
             สถานะ
             <select className="input mt-1 min-w-[11rem]" value={status} onChange={(e) => setStatus(e.target.value)}>
